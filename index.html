@@ -255,6 +255,12 @@ select { background: var(--surface); border: 1px solid var(--line); border-radiu
         <option value="en-US">English (US)</option>
       </select>
     </div>
+    <div class="row"><label for="sEngine">Reconocedor de voz</label>
+      <select id="sEngine">
+        <option value="local">En el iPhone (sin cortes)</option>
+        <option value="safari">Safari (necesita internet)</option>
+      </select>
+    </div>
     <div class="row"><label for="sPredict">Anticipar al ritmo de tu voz</label><input type="checkbox" class="switch" id="sPredict"></div>
     <div class="row"><label for="sCountdown">Cuenta regresiva 3‑2‑1</label><input type="checkbox" class="switch" id="sCountdown"></div>
     <div class="range"><div><label for="sWpm">Velocidad del modo ritmo (sin voz)</label><output id="oWpm"></output></div><input type="range" id="sWpm" min="60" max="240" step="5"></div>
@@ -278,6 +284,7 @@ select { background: var(--surface); border: 1px solid var(--line); border-radiu
   </div>
 </div>
 
+<script src="vendor/vosk.js"></script>
 <script src="tracker.js"></script>
 <script src="app.js"></script>
 </body>

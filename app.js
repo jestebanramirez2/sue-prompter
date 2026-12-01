@@ -17,7 +17,7 @@
   const DEFAULTS = {
     font: 52, line: 1.35, margin: 6, reading: 30, highlight: true,
     mirrorH: false, mirrorV: false, lang: "es-CO", predict: true, countdown: true,
-    wpm: 140, diag: true
+    wpm: 140, diag: true, engine: "local"
   };
   const prefs = Object.assign({}, DEFAULTS, store.get("sp.prefs", {}));
   const savePrefs = () => store.set("sp.prefs", prefs);
@@ -218,6 +218,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     for (const [id, key, out, fmt] of settingsMap) { $(id).value = prefs[key]; $(out).textContent = fmt(prefs[key]); }
     for (const [id, key] of toggles) $(id).checked = !!prefs[key];
     $("sLang").value = prefs.lang;
+    $("sEngine").value = prefs.engine;
     const last = store.get("sp.log.last", null);
     $("logInfo").textContent = last ? `Último registro: ${last.title} · ${new Date(last.at).toLocaleString("es-CO")}` : "Aún no hay registros.";
   }
@@ -237,6 +238,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     });
   }
   $("sLang").addEventListener("change", (e) => { prefs.lang = e.target.value; savePrefs(); });
+  $("sEngine").addEventListener("change", (e) => { prefs.engine = e.target.value; savePrefs(); });
   function openSettings() { syncSettingsUI(); $("sheetBack").hidden = false; }
   $("openSettings").addEventListener("click", openSettings);
   $("pSettings").addEventListener("click", openSettings);
@@ -526,7 +528,132 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     // ----- Voz -----
     speechSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
 
+    // ----- Reconocedor dentro del iPhone (Vosk): el micrófono se abre una vez y no se suelta -----
+    localSupported() {
+      return !!(window.Vosk && window.WebAssembly && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
+    },
+
+    loadModel() {
+      if (this.modelPromise) return this.modelPromise;
+      this.modelPromise = (async () => {
+        const url = "model-es.tar.gz";
+        let blob = null;
+        try { const c = await caches.open("sue-voz"); const hit = await c.match(url); if (hit) blob = await hit.blob(); } catch {}
+        if (!blob) {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) throw new Error("modelo " + res.status);
+          const total = +res.headers.get("content-length") || 0;
+          const reader = res.body.getReader(); const parts = []; let got = 0;
+          for (;;) {
+            const { done, value } = await reader.read(); if (done) break;
+            parts.push(value); got += value.length;
+            if (this.open) this.status(`Descargando la voz en español (solo la primera vez)… ${total ? Math.round(got * 100 / total) + " %" : Math.round(got / 1e6) + " MB"}`);
+          }
+          blob = new Blob(parts, { type: "application/gzip" });
+          try { const c = await caches.open("sue-voz"); await c.put(url, new Response(blob)); } catch {}
+        }
+        if (this.open) this.status("Preparando el reconocedor…");
+        const model = await Vosk.createModel(URL.createObjectURL(blob));
+        model.setLogLevel(-1);
+        return model;
+      })();
+      this.modelPromise.catch(() => { this.modelPromise = null; });
+      return this.modelPromise;
+    },
+
+    grammar() {
+      // Solo las palabras del guion: así el reconocedor no inventa otras y el seguimiento es más preciso.
+      const text = this.script.text.toLowerCase().replace(/\[[^\]]*\]/g, " ");
+      const words = new Set(text.match(/[a-záéíóúüñ]+/g) || []);
+      return JSON.stringify([...words, "[unk]"]);
+    },
+
+    async startLocal() {
+      this.listening = true; this.engine = "local";
+      this.quickEnds = 0; this.failStreak = 0; this.everHeard = false;
+      $("micBtn").classList.add("live"); $("dot").classList.add("live");
+      if (!Log.meta) Log.begin(this.script.title, this.script.text);
+      Log.ev("INICIO", `motor=iphone posicion=${this.confirmed}`);
+      this.history = []; this.current = [];
+      this.requestWake();
+      // El audio y el micrófono se piden dentro del toque (iOS lo exige); el modelo carga después.
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = this.ctx && this.ctx.state !== "closed" ? this.ctx : new AC();
+      this.ctx = ctx;
+      ctx.resume().catch(() => {});
+      let stream;
+      try {
+        stream = this.stream && this.stream.active ? this.stream
+          : await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      } catch (err) {
+        Log.ev("ERROR", "micrófono: " + err.name);
+        return this.fatal(err.name === "NotAllowedError"
+          ? "Permite el micrófono para esta página (Ajustes › Safari › Micrófono)."
+          : "No se pudo abrir el micrófono. Cierra otras apps que lo usen y vuelve a intentar.");
+      }
+      if (!this.listening) { return; }
+      this.stream = stream;
+      this.status(this.modelPromise ? "Preparando el reconocedor…" : "Cargando la voz en español…");
+      let model;
+      try { model = await this.loadModel(); }
+      catch (err) {
+        Log.ev("ERROR", "modelo: " + err.message);
+        toast("No se pudo cargar el reconocedor del iPhone. Uso el de Safari.", true);
+        this.releaseLocal();
+        this.listening = false;
+        return this.startSafari();
+      }
+      if (!this.listening) return;
+      const rec = new model.KaldiRecognizer(ctx.sampleRate, this.grammar());
+      rec.on("partialresult", (m) => this.onLocalText(m.result.partial, false));
+      rec.on("result", (m) => this.onLocalText(m.result.text, true));
+      const src = ctx.createMediaStreamSource(stream);
+      const node = ctx.createScriptProcessor(4096, 1, 1);
+      node.onaudioprocess = (e) => { if (this.listening) { try { rec.acceptWaveform(e.inputBuffer); } catch {} } };
+      src.connect(node); node.connect(ctx.destination);
+      this.local = { rec, src, node };
+      // Si una llamada o Siri interrumpen el audio, se retoma solo.
+      ctx.onstatechange = () => {
+        Log.ev("AUDIO", ctx.state);
+        if (this.listening && ctx.state !== "running") { this.status("Retomando el micrófono…"); ctx.resume().catch(() => {}); }
+        else if (this.listening) this.status("Escuchando…");
+      };
+      stream.getTracks().forEach((t) => { t.onended = () => { if (this.listening) { Log.ev("AUDIO", "micrófono cerrado por iOS"); this.restartLocal(); } }; });
+      this.status("Escuchando…");
+      Log.ev("LISTO", `reconocedor iPhone ${ctx.sampleRate} Hz`);
+    },
+
+    onLocalText(text, isFinal) {
+      if (!this.listening) return;
+      const keys = T.keys(text || "");
+      if (!keys.length) return;
+      this.lastResultAt = performance.now();
+      this.everHeard = true;
+      this.current = keys;
+      Log.ev("VOZ", `[${keys.length}] ${keys.slice(-14).join(" ")}${isFinal ? " (final)" : ""}`);
+      this.follow();
+      if (isFinal) { this.history = this.history.concat(this.current).slice(-30); this.current = []; }
+    },
+
+    releaseLocal(full) {
+      const l = this.local; this.local = null;
+      if (l) { try { l.node.disconnect(); l.src.disconnect(); l.rec.remove(); } catch {} }
+      if (full && this.stream) { this.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); this.stream = null; }
+    },
+
+    restartLocal() {
+      this.releaseLocal(true);
+      this.listening = false;
+      setTimeout(() => this.startLocal(), 400);
+    },
+
     startListening() {
+      if (prefs.engine !== "safari" && this.localSupported()) return this.startLocal();
+      return this.startSafari();
+    },
+
+    startSafari() {
+      this.engine = "safari";
       if (!this.speechSupported()) {
         toast("Este navegador no tiene reconocimiento de voz. Usa Safari o Chrome, o el modo ritmo.", true);
         this.toggleRhythm(true);
@@ -562,6 +689,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
       this.listening = false;
       clearInterval(this.watchdog); this.watchdog = null;
       this.bridge = null;
+      this.releaseLocal(true); // suelta el micrófono al pausar (el punto naranja de iOS se apaga)
       $("micBtn").classList.remove("live");
       $("dot").classList.remove("live");
       if (this.rec) { const r = this.rec; this.rec = null; try { r.abort(); } catch {} }
@@ -819,7 +947,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     if (P.listening) return P.stopListening();
     if (P.rhythm) return P.toggleRhythm(false);
     P.setControls(false);
-    if (!P.speechSupported()) return P.countdown(() => P.toggleRhythm(true));
+    if (!P.speechSupported() && !P.localSupported()) return P.countdown(() => P.toggleRhythm(true));
     // El reconocimiento arranca enseguida (iOS exige que salga del toque) y la cuenta corre encima.
     P.startListening();
     P.countdown(() => {});
