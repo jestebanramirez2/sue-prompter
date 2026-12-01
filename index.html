@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Sué Prompter</title>
+<meta name="description" content="Teleprompter que sigue tu voz">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sué Prompter">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@600;800&display=swap">
+<style>
+/* Biblioteca y editor siguen la marca Sué (blanco y negro, Poppins, acento turquesa);
+   el teleprompter es siempre negro con texto blanco redondeado. */
+:root {
+  --bg: #ffffff;
+  --surface: #f4f6f7;
+  --fg: #131315;
+  --muted: #6b6f76;
+  --line: #e2e6e8;
+  --accent: #00afc2;
+  --accent-ink: #00808e;
+  --danger: #d4473a;
+  --display: "Poppins", "Avenir Next", system-ui, sans-serif;
+  --body: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --prompt: ui-rounded, "SF Pro Rounded", "Nunito", -apple-system, system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d0e10; --surface: #17191c; --fg: #f2f3f4; --muted: #9aa0a8; --line: #26292e;
+    --accent: #33cbd9; --accent-ink: #5fdbe6; --danger: #ff6b5e; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d0e10; --surface: #17191c; --fg: #f2f3f4; --muted: #9aa0a8; --line: #26292e;
+  --accent: #33cbd9; --accent-ink: #5fdbe6; --danger: #ff6b5e; color-scheme: dark;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 var(--body); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.view { min-height: 100%; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.wrap { max-width: 760px; margin: 0 auto; padding-left: max(18px, env(safe-area-inset-left, 0px)); padding-right: max(18px, env(safe-area-inset-right, 0px)); }
+
+/* Biblioteca */
+.topbar { display: flex; align-items: center; gap: 12px; padding-block: 18px 10px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.brand img { width: 34px; height: auto; }
+:root[data-theme="dark"] .brand img { filter: invert(1) hue-rotate(180deg); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .brand img { filter: invert(1) hue-rotate(180deg); } }
+.brand h1 { font: 800 1.5rem/1 var(--display); margin: 0; letter-spacing: -0.01em; }
+.brand small { display: block; font: 600 .72rem/1 var(--display); color: var(--muted); letter-spacing: .04em; text-transform: uppercase; margin-top: 4px; }
+.icon-btn { width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); display: grid; place-items: center; flex: none; }
+.icon-btn svg { width: 20px; height: 20px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; padding-block: 6px 16px; }
+.btn { border: 1px solid var(--line); background: var(--bg); border-radius: 12px; padding: 10px 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+.btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.btn.accent { background: var(--accent); color: #001b1e; border-color: var(--accent); }
+.btn.danger { color: var(--danger); }
+.btn svg { width: 18px; height: 18px; }
+
+.list { display: grid; gap: 10px; padding-bottom: 40px; }
+.item { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; background: var(--surface); border-radius: 16px; padding: 14px 14px 14px 16px; }
+.item .open { all: unset; cursor: pointer; min-width: 0; display: grid; gap: 4px; }
+.item h2 { font: 600 1.05rem/1.25 var(--display); margin: 0; text-wrap: balance; overflow-wrap: anywhere; }
+.item p { margin: 0; color: var(--muted); font-size: .92rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.item .meta { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.play { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--fg); color: var(--bg); display: grid; place-items: center; }
+.play svg { width: 22px; height: 22px; }
+.tag { display: inline-block; font: 600 .66rem/1 var(--display); text-transform: uppercase; letter-spacing: .06em; color: var(--accent-ink); margin-left: 6px; vertical-align: middle; }
+.empty { text-align: center; color: var(--muted); padding: 48px 16px; }
+
+/* Editor */
+.editor { display: flex; flex-direction: column; height: 100%; }
+.editor .topbar { padding-block: 12px; }
+.title-input { flex: 1; min-width: 0; border: 0; background: transparent; font: 800 1.35rem/1.2 var(--display); padding: 6px 0; }
+.title-input::placeholder { color: var(--muted); }
+.editor textarea { flex: 1; width: 100%; border: 0; resize: none; background: transparent; font: 1.12rem/1.6 var(--body); padding-block: 8px 24px; min-height: 50vh; }
+.editor textarea:focus { outline: none; }
+.editor-foot { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding-block: 12px calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.editor-foot .count { color: var(--muted); font-size: .88rem; flex: 1; min-width: 140px; font-variant-numeric: tabular-nums; }
+.hint { color: var(--muted); font-size: .85rem; margin: 0; }
+
+/* Hoja de ajustes */
+.sheet-back { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: var(--bg); color: var(--fg); width: min(640px, 100%); max-height: 88%; overflow: auto; border-radius: 20px 20px 0 0; padding: 18px max(18px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px)); }
+.sheet h3 { font: 800 1.2rem/1 var(--display); margin: 0; flex: 1; }
+.sheet h4 { font: 600 .74rem/1 var(--display); text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 22px 0 8px; }
+.row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.row label { flex: 1; }
+.row output { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 56px; text-align: right; }
+.row input[type=range] { width: 100%; accent-color: var(--accent); }
+.range { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.range div { display: flex; justify-content: space-between; }
+.switch { appearance: none; width: 46px; height: 28px; border-radius: 14px; background: var(--line); position: relative; flex: none; transition: background .2s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(18px); }
+select { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+
+/* Teleprompter */
+#prompter { position: fixed; inset: 0; background: #000; color: #fff; z-index: 20; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+#stage { position: absolute; inset: 0; }
+#track { position: absolute; left: 0; right: 0; top: 0; will-change: transform; }
+#ptext { position: relative; margin: 0 auto; font-family: var(--prompt); font-weight: 600; white-space: pre-wrap; overflow-wrap: break-word; color: #fff; padding-bottom: 100vh; }
+#ptext .w { transition: color .25s ease; }
+#ptext .r { color: rgba(255,255,255,.32); }
+#ptext .c { color: #33ccd9; }
+#ptext .cue { color: #ffb84d; }
+#ptext .cue.r { color: rgba(255,184,77,.32); }
+#marker { position: absolute; left: max(6px, env(safe-area-inset-left, 0px)); width: 0; height: 0; border-top: 13px solid transparent; border-bottom: 13px solid transparent; border-left: 20px solid #00afc2; transform: translateY(-50%); opacity: .95; pointer-events: none; }
+.pbar { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 10px; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); transition: opacity .25s; }
+.pbar.top { top: 0; padding-top: calc(8px + env(safe-area-inset-top, 0px)); padding-bottom: 8px; background: linear-gradient(#000 40%, transparent); }
+.pbar.bottom { bottom: 0; flex-direction: column; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); padding-top: 30px; background: linear-gradient(transparent, #000 40%); }
+.pbar .info { flex: 1; min-width: 0; text-align: center; }
+.pbar .info b { display: block; font: 600 1rem/1.2 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pbar .info span { font-size: .78rem; color: #9aa0a8; }
+.pbtn { width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgba(255,255,255,.1); color: #fff; display: grid; place-items: center; flex: none; }
+.pbtn svg { width: 22px; height: 22px; }
+.pbtn.on { background: #00afc2; color: #001b1e; }
+.pbtn.hint { box-shadow: 0 0 0 3px #00afc2; animation: pulse 1s ease-in-out 3; }
+@keyframes pulse { 50% { transform: scale(1.15); } }
+@media (prefers-reduced-motion: reduce) { .pbtn.hint { animation: none; } }
+.mic { width: 74px; height: 74px; background: #fff; color: #000; }
+.mic.live { background: #00afc2; color: #001b1e; }
+.mic svg { width: 32px; height: 32px; }
+.ctrl-row { display: flex; align-items: center; justify-content: center; gap: 18px; width: 100%; }
+.progress { width: 100%; max-width: 560px; height: 3px; background: rgba(255,255,255,.15); border-radius: 2px; overflow: hidden; }
+.progress i { display: block; height: 100%; width: 0; background: #fff; }
+.hidden-ui .pbar { opacity: 0; pointer-events: none; }
+#dot { position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: calc(14px + env(safe-area-inset-right, 0px)); width: 10px; height: 10px; border-radius: 50%; background: #555; pointer-events: none; transition: transform .1s, background .2s; }
+#dot.live { background: #2fd27c; }
+#notice { position: absolute; left: 50%; top: calc(70px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); max-width: min(520px, calc(100% - 32px)); background: rgba(30,32,36,.92); color: #fff; padding: 10px 16px; border-radius: 14px; font-size: .9rem; text-align: center; transition: opacity .4s; }
+#notice.err { background: rgba(170,40,30,.94); }
+#countdown { position: absolute; inset: 0; display: grid; place-items: center; font: 800 9rem/1 var(--display); color: #fff; text-shadow: 0 0 30px rgba(0,0,0,.6); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { #ptext .w { transition: none; } }
+</style>
+</head>
+<body>
+
+<!-- BIBLIOTECA -->
+<section id="library" class="view">
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/marca.png" alt="">
+        <div><h1>Sué Prompter</h1><small>teleprompter que sigue tu voz</small></div>
+      </div>
+      <button class="icon-btn" id="openSettings" aria-label="Ajustes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+      </button>
+    </header>
+    <div class="actions">
+      <button class="btn primary" id="newScript"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Nuevo guion</button>
+      <button class="btn" id="pasteScript"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="4" width="10" height="4" rx="1"/><path d="M7 6H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-1"/></svg>Pegar</button>
+      <label class="btn" for="importFile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></svg>Importar .txt</label>
+      <input type="file" id="importFile" accept=".txt,.md,text/plain" multiple hidden>
+    </div>
+    <div id="list" class="list"></div>
+  </div>
+</section>
+
+<!-- EDITOR -->
+<section id="editorView" class="view" hidden>
+  <div class="wrap editor">
+    <header class="topbar">
+      <button class="icon-btn" id="backToList" aria-label="Volver">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <input id="titleInput" class="title-input" placeholder="Título del guion" autocomplete="off">
+      <button class="icon-btn" id="deleteScript" aria-label="Eliminar guion">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+      </button>
+    </header>
+    <textarea id="textInput" placeholder="Escribe o pega tu guion aquí.&#10;Usa [corchetes] para indicaciones que no se leen, por ejemplo [PAUSA] o [mirar a cámara 2]."></textarea>
+    <div class="editor-foot">
+      <span class="count" id="countLabel">0 palabras</span>
+      <button class="btn accent" id="startFromEditor"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg>Iniciar teleprompter</button>
+    </div>
+  </div>
+</section>
+
+<!-- TELEPROMPTER -->
+<section id="prompter" hidden>
+  <div id="stage">
+    <div id="track"><div id="ptext"></div></div>
+    <div id="marker"></div>
+  </div>
+  <div id="dot"></div>
+  <div id="notice" hidden></div>
+  <div id="countdown" hidden></div>
+
+  <div class="pbar top">
+    <button class="pbtn" id="closePrompter" aria-label="Cerrar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="info"><b id="pTitle"></b><span id="pStatus">Toca el micrófono para empezar</span></div>
+    <button class="pbtn" id="pSettings" aria-label="Ajustes de lectura">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 19l5-14h1l5 14M6 14h7M16 19l3-8 3 8M17 17h4"/></svg>
+    </button>
+  </div>
+
+  <div class="pbar bottom">
+    <div class="progress"><i id="pProgress"></i></div>
+    <div class="ctrl-row">
+      <button class="pbtn" id="toStart" aria-label="Al inicio"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button class="pbtn" id="lineUp" aria-label="Línea anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+      <button class="pbtn mic" id="micBtn" aria-label="Escuchar"><svg viewBox="0 0 24 24" fill="currentColor" id="micIcon"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12z"/></svg></button>
+      <button class="pbtn rhythm" id="rhythmBtn" aria-label="Modo ritmo: avanza solo a velocidad fija"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg></button>
+      <button class="pbtn" id="lineDown" aria-label="Línea siguiente"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <button class="pbtn" id="mirrorBtn" aria-label="Espejo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7L3 17h6zM15 7l6 10h-6z"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<!-- AJUSTES -->
+<div class="sheet-back" id="sheetBack" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div style="display:flex;align-items:center;gap:12px">
+      <h3 id="sheetTitle">Ajustes</h3>
+      <button class="btn" id="closeSettings">Listo</button>
+    </div>
+
+    <h4>Texto</h4>
+    <div class="range"><div><label for="sFont">Tamaño de letra</label><output id="oFont"></output></div><input type="range" id="sFont" min="24" max="120" step="1"></div>
+    <div class="range"><div><label for="sLine">Interlineado</label><output id="oLine"></output></div><input type="range" id="sLine" min="1.05" max="1.9" step="0.05"></div>
+    <div class="range"><div><label for="sMargin">Márgenes</label><output id="oMargin"></output></div><input type="range" id="sMargin" min="0" max="30" step="1"></div>
+    <div class="range"><div><label for="sReading">Línea de lectura</label><output id="oReading"></output></div><input type="range" id="sReading" min="12" max="60" step="1"></div>
+    <div class="row"><label for="sHighlight">Resaltar la palabra actual</label><input type="checkbox" class="switch" id="sHighlight"></div>
+
+    <h4>Teleprompter de vidrio</h4>
+    <div class="row"><label for="sMirrorH">Espejo horizontal</label><input type="checkbox" class="switch" id="sMirrorH"></div>
+    <div class="row"><label for="sMirrorV">Espejo vertical</label><input type="checkbox" class="switch" id="sMirrorV"></div>
+
+    <h4>Voz</h4>
+    <div class="row"><label for="sLang">Idioma</label>
+      <select id="sLang">
+        <option value="es-CO">Español (Colombia)</option>
+        <option value="es-MX">Español (México)</option>
+        <option value="es-US">Español (EE. UU.)</option>
+        <option value="es-ES">Español (España)</option>
+        <option value="en-US">English (US)</option>
+      </select>
+    </div>
+    <div class="row"><label for="sPredict">Anticipar al ritmo de tu voz</label><input type="checkbox" class="switch" id="sPredict"></div>
+    <div class="row"><label for="sCountdown">Cuenta regresiva 3‑2‑1</label><input type="checkbox" class="switch" id="sCountdown"></div>
+    <div class="range"><div><label for="sWpm">Velocidad del modo ritmo (sin voz)</label><output id="oWpm"></output></div><input type="range" id="sWpm" min="60" max="240" step="5"></div>
+    <p class="hint">Si el navegador no permite el micrófono, el teleprompter avanza solo a esta velocidad. También puedes usar las flechas o un control Bluetooth.</p>
+
+    <h4>Diagnóstico</h4>
+    <div class="row"><label for="sDiag">Guardar registro de cada toma</label><input type="checkbox" class="switch" id="sDiag"></div>
+    <div class="actions" style="padding-top:10px">
+      <button class="btn" id="downloadLog">Descargar último registro</button>
+      <button class="btn" id="copyLog">Copiar registro</button>
+    </div>
+    <p class="hint" id="logInfo"></p>
+
+    <h4>Respaldo</h4>
+    <div class="actions" style="padding-top:4px">
+      <button class="btn" id="exportAll">Descargar todos los guiones</button>
+      <label class="btn" for="importBackup">Restaurar respaldo</label>
+      <input type="file" id="importBackup" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint">Los guiones se guardan en este dispositivo. Para pasarlos entre la Mac y el iPhone usa el respaldo, Pegar o Importar .txt.</p>
+  </div>
+</div>
+
+<script src="tracker.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
