@@ -1,5 +1,5 @@
 // Sué Prompter: guarda la app para abrirla rápido; siempre intenta traer la versión nueva primero.
-const CACHE = "sue-prompter-v1";
+const CACHE = "sue-prompter-v2";
 const FILES = ["./", "index.html", "app.js", "tracker.js", "manifest.webmanifest", "icons/apple-touch-icon.png", "icons/favicon.png", "icons/marca.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

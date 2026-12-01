@@ -312,6 +312,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     confirmed: 0, displayPos: 0, scrollY: 0, targetY: 0, lastFrame: 0,
     listening: false, rhythm: false, rec: null, history: [], current: [], ignoreUntilEnd: false,
     lastResultAt: 0, lastMoveAt: 0, moves: [], recStartedAt: 0, quickEnds: 0, misses: 0,
+    failStreak: 0, everHeard: false, lastRecEventAt: 0, langIndex: 0, watchdog: null, netToastAt: 0,
     controlsVisible: true, wakeLock: null, dragging: null, wheelTimer: null, raf: 0,
 
     build(script) {
@@ -522,6 +523,18 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
       }
       this.listening = true;
       this.quickEnds = 0;
+      this.failStreak = 0;
+      this.everHeard = false;
+      this.langIndex = 0;
+      clearInterval(this.watchdog);
+      // Vigilante: a veces Safari deja de escuchar sin avisar. Si en 15 s no pasó nada, se reinicia.
+      this.watchdog = setInterval(() => {
+        if (!this.listening || !this.rec) return;
+        if (performance.now() - this.lastRecEventAt > 15000) {
+          Log.ev("VIGILANTE", "sin señales del micrófono, reiniciando");
+          this.restartSoon(this.rec, 300);
+        }
+      }, 3000);
       $("micBtn").classList.add("live");
       $("dot").classList.add("live");
       this.status("Escuchando…");
@@ -535,6 +548,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     stopListening(reason = "pausa") {
       if (this.listening) Log.ev("PAUSA", `${reason} posicion=${this.confirmed}`);
       this.listening = false;
+      clearInterval(this.watchdog); this.watchdog = null;
       $("micBtn").classList.remove("live");
       $("dot").classList.remove("live");
       if (this.rec) { const r = this.rec; this.rec = null; try { r.abort(); } catch {} }
@@ -545,7 +559,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     spawn() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       const rec = new SR();
-      rec.lang = prefs.lang;
+      rec.lang = this.langs()[this.langIndex] || prefs.lang;
       rec.continuous = true;
       rec.interimResults = true;
       rec.maxAlternatives = 3;
@@ -553,10 +567,17 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
       this.ignoreUntilEnd = false;
       this.recStartedAt = performance.now();
       let gotResult = false;
+      let failed = false;
+      this.lastRecEventAt = performance.now();
+      const alive = () => { if (rec === this.rec) this.lastRecEventAt = performance.now(); };
+      rec.onstart = alive; rec.onaudiostart = alive; rec.onsoundstart = alive; rec.onspeechstart = alive;
 
       rec.onresult = (e) => {
         if (rec !== this.rec || this.ignoreUntilEnd) return;
+        alive();
         gotResult = true;
+        this.everHeard = true;
+        if (this.failStreak) { this.failStreak = 0; this.status("Escuchando…"); }
         this.lastResultAt = performance.now();
         let base = "";
         let alts = [""];
@@ -583,18 +604,27 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
 
       rec.onerror = (e) => {
         if (rec !== this.rec) return;
-        Log.ev("ERROR", e.error || "desconocido");
-        if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-          this.fatal(isStandalone()
+        alive();
+        const err = e.error || "desconocido";
+        Log.ev("ERROR", err);
+        if (err === "no-speech" || err === "aborted") return; // silencio: onend lo reinicia
+        failed = true;
+        if ((err === "not-allowed" || err === "service-not-allowed") && !this.everHeard && this.failStreak === 0) {
+          return this.fatal(isStandalone()
             ? "El navegador no permite el micrófono en la app de inicio. Ábrela en Safari, o permite el micrófono en Ajustes › Safari › Micrófono."
-            : "Permite el micrófono para esta página (Ajustes › Safari › Micrófono, o el candado de la barra de direcciones).");
-        } else if (e.error === "audio-capture") {
-          this.fatal("No se encontró un micrófono.");
-        } else if (e.error === "network") {
-          toast("El reconocimiento de voz necesita internet. Reintentando…", true);
-        } else if (e.error === "language-not-supported") {
-          this.fatal("Este navegador no reconoce el idioma elegido. Cambia el idioma en Ajustes.");
+            : "Permite el micrófono para esta página (Ajustes › Safari › Micrófono).");
         }
+        if (err === "language-not-supported") {
+          // Prueba sola otra variante de español (México, EE. UU., España).
+          if (this.langIndex < this.langs().length - 1) { this.langIndex++; Log.ev("IDIOMA", this.langs()[this.langIndex]); return; }
+          return this.fatal("Safari no reconoce el idioma elegido. Cambia el idioma en Ajustes.");
+        }
+        if (err === "network" && performance.now() - this.netToastAt > 15000) {
+          this.netToastAt = performance.now();
+          toast("Sin internet: el seguimiento de voz se reanuda solo cuando vuelva la conexión.", true);
+        }
+        // audio-capture, network y demás: el micrófono quedó ocupado un instante. Se reconecta solo.
+        this.status("Reconectando micrófono…");
       };
 
       rec.onend = () => {
@@ -607,15 +637,34 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
         if (!this.listening) return;
         const lived = performance.now() - this.recStartedAt;
         this.quickEnds = lived < 800 && !gotResult ? this.quickEnds + 1 : 0;
-        const wait = this.quickEnds > 3 ? 1200 : 30;
-        setTimeout(() => { if (this.listening && this.rec === rec) this.spawn(); }, wait);
+        if (failed || this.quickEnds > 3) this.failStreak++;
+        if (this.failStreak >= 20) {
+          // Más de un minuto sin poder usar el micrófono: se avisa en vez de insistir para siempre.
+          return this.fatal("Safari no deja usar el micrófono ahora. Cierra otras apps que lo usen (llamadas, notas de voz, cámara) y toca el micrófono otra vez.");
+        }
+        // En el iPhone el micrófono tarda en liberarse: esperar un poco evita «No se encontró un micrófono».
+        const wait = this.failStreak ? Math.min(400 * 2 ** Math.min(this.failStreak - 1, 3), 3200) : 250;
+        this.restartSoon(rec, wait);
       };
 
       try { rec.start(); }
       catch (err) {
         Log.ev("ERROR", "start: " + err.message);
-        setTimeout(() => { if (this.listening && this.rec === rec) this.spawn(); }, 400);
+        this.failStreak++;
+        this.restartSoon(rec, 600);
       }
+    },
+
+    langs() {
+      const list = [prefs.lang, "es-MX", "es-US", "es-ES"];
+      return prefs.lang.startsWith("es") ? [...new Set(list)] : [prefs.lang];
+    },
+
+    restartSoon(rec, wait) {
+      if (rec._restarting) return;
+      rec._restarting = true;
+      try { rec.onend = null; rec.abort(); } catch {}
+      setTimeout(() => { if (this.listening && this.rec === rec) this.spawn(); }, wait);
     },
 
     fatal(msg) {
