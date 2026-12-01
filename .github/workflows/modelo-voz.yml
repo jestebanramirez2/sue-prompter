@@ -1,0 +1,29 @@
+# Descarga el modelo de voz en español (Vosk, ~40 MB) y lo deja en el sitio como model-es.tar.gz.
+# Corre solo al subir este archivo o a mano desde la pestaña Actions.
+name: Modelo de voz en español
+on:
+  push:
+    paths: [".github/workflows/modelo-voz.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  modelo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: gh-pages, fetch-depth: 1 }
+      - name: Descargar y empaquetar
+        run: |
+          curl -fsSL -o m.zip https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip
+          unzip -q m.zip
+          tar czf model-es.tar.gz vosk-model-small-es-0.42
+          rm -rf m.zip vosk-model-small-es-0.42
+          ls -la model-es.tar.gz
+      - name: Guardar en el sitio
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add model-es.tar.gz
+          git commit -m "Modelo de voz en español (Vosk small es 0.42)" || exit 0
+          git push origin HEAD:gh-pages
