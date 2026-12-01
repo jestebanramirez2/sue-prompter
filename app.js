@@ -312,7 +312,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     confirmed: 0, displayPos: 0, scrollY: 0, targetY: 0, lastFrame: 0,
     listening: false, rhythm: false, rec: null, history: [], current: [], ignoreUntilEnd: false,
     lastResultAt: 0, lastMoveAt: 0, moves: [], recStartedAt: 0, quickEnds: 0, misses: 0,
-    failStreak: 0, everHeard: false, lastRecEventAt: 0, langIndex: 0, watchdog: null, netToastAt: 0,
+    bridge: null, failStreak: 0, everHeard: false, lastRecEventAt: 0, langIndex: 0, watchdog: null, netToastAt: 0,
     controlsVisible: true, wakeLock: null, dragging: null, wheelTimer: null, raf: 0,
 
     build(script) {
@@ -478,6 +478,17 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
         const c = Math.floor(this.displayPos);
         if (c !== this.confirmed) { this.confirmed = c; this.paint(); }
         if (this.displayPos >= n) this.toggleRhythm(false);
+      } else if (this.bridge && this.listening && now - this.bridge.at > 900) {
+        // El micrófono se está reconectando: el texto sigue a tu último ritmo para no frenarte.
+        if (now - this.bridge.at > 25000) { this.bridge = null; Log.ev("PUENTE", "fin sin voz"); }
+        else {
+          if (!this.bridge.shown) { this.bridge.shown = true; this.status("Reconectando micrófono · sigo a tu ritmo"); }
+          // Como máximo ~12 palabras sin oírte: si paraste, no se va lejos.
+          const cap = Math.min(n, this.bridge.from + 12);
+          this.displayPos = Math.min(cap, Math.max(this.displayPos, this.confirmed) + this.bridge.rate * dt);
+          const c = Math.floor(this.displayPos);
+          if (c > this.confirmed) { this.confirmed = c; this.paint(); }
+        }
       } else {
         let target = this.confirmed;
         const speaking = this.listening && now - this.lastResultAt < 1100 && now - this.lastMoveAt < 2200;
@@ -532,6 +543,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
         if (!this.listening || !this.rec) return;
         if (performance.now() - this.lastRecEventAt > 15000) {
           Log.ev("VIGILANTE", "sin señales del micrófono, reiniciando");
+          this.beginBridge();
           this.restartSoon(this.rec, 300);
         }
       }, 3000);
@@ -549,6 +561,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
       if (this.listening) Log.ev("PAUSA", `${reason} posicion=${this.confirmed}`);
       this.listening = false;
       clearInterval(this.watchdog); this.watchdog = null;
+      this.bridge = null;
       $("micBtn").classList.remove("live");
       $("dot").classList.remove("live");
       if (this.rec) { const r = this.rec; this.rec = null; try { r.abort(); } catch {} }
@@ -578,6 +591,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
         gotResult = true;
         this.everHeard = true;
         if (this.failStreak) { this.failStreak = 0; this.status("Escuchando…"); }
+        if (this.bridge) this.endBridge();
         this.lastResultAt = performance.now();
         let base = "";
         let alts = [""];
@@ -625,6 +639,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
         }
         // audio-capture, network y demás: el micrófono quedó ocupado un instante. Se reconecta solo.
         this.status("Reconectando micrófono…");
+        this.beginBridge();
       };
 
       rec.onend = () => {
@@ -637,7 +652,7 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
         if (!this.listening) return;
         const lived = performance.now() - this.recStartedAt;
         this.quickEnds = lived < 800 && !gotResult ? this.quickEnds + 1 : 0;
-        if (failed || this.quickEnds > 3) this.failStreak++;
+        if (failed || this.quickEnds > 3) { this.failStreak++; this.beginBridge(); }
         if (this.failStreak >= 20) {
           // Más de un minuto sin poder usar el micrófono: se avisa en vez de insistir para siempre.
           return this.fatal("Safari no deja usar el micrófono ahora. Cierra otras apps que lo usen (llamadas, notas de voz, cámara) y toca el micrófono otra vez.");
@@ -658,6 +673,24 @@ Puedes arrastrar el texto con el dedo para saltar a otra parte, y tocar la panta
     langs() {
       const list = [prefs.lang, "es-MX", "es-US", "es-ES"];
       return prefs.lang.startsWith("es") ? [...new Set(list)] : [prefs.lang];
+    },
+
+    beginBridge() {
+      const now = performance.now();
+      if (this.bridge || !this.listening || now - this.lastResultAt > 2500) return; // si estabas en pausa, no se mueve
+      this.bridge = { rate: this.rate(), at: now, from: this.confirmed };
+      Log.ev("PUENTE", `inicio a ${this.bridge.rate.toFixed(2)} palabras/s desde ${this.confirmed}`);
+    },
+
+    endBridge() {
+      if (!this.bridge) return;
+      const from = this.bridge.from;
+      Log.ev("PUENTE", `voz de nuevo en ${this.confirmed} (desde ${from})`);
+      this.bridge = null;
+      this.history = []; // lo dicho antes del corte ya no sirve para ubicarte
+      // Busca desde donde se te oyó por última vez: corrige hacia adelante o hacia atrás.
+      this.follower.reset(from);
+      this.status("Escuchando…");
     },
 
     restartSoon(rec, wait) {
